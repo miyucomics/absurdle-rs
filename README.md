@@ -1,0 +1,1 @@
+This is my Rust version of qntm's [absurdle](https://qntm.org/absurdle), made to just experiment with learning Rust, making interesting projects, and just understanding how to think in terms of Rust patterns.
