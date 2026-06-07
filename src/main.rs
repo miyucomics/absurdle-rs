@@ -55,10 +55,13 @@ impl PartialOrd for Pattern {
 
 fn main() {
     let original: HashSet<&str> = include_str!("words.txt").lines().collect();
-    let mut possible_words: HashSet<&str> = original.clone();
+    let mut words_pool: Vec<&str> = original.iter().copied().collect(); // the only heap allocation
+    let mut active_len = words_pool.len();
 
     let mut turn: u8 = 1;
     loop {
+        let remaining_words = &words_pool[0..active_len];
+
         print!("\n[Turn {turn}] Enter a 5-letter guess: ");
         io::stdout().flush().unwrap();
 
@@ -71,17 +74,16 @@ fn main() {
             continue;
         }
 
-        let mut buckets: HashMap<Pattern, HashSet<&str>> = HashMap::new();
-
-        for secret_word in &possible_words {
-            let pattern = calculate_pattern(&guess, secret_word);
-            buckets.entry(pattern).or_default().insert(secret_word);
+        let mut pattern_counts: HashMap<Pattern, usize> = HashMap::new();
+        for secret in remaining_words {
+            let pattern = calculate_pattern(&guess, secret);
+            *pattern_counts.entry(pattern).or_default() += 1;
         }
 
-        let (best_pattern, remaining_words) = buckets
+        let (best_pattern, _) = pattern_counts
             .into_iter()
-            .max_by(|(pattern_a, bucket_a), (pattern_b, bucket_b)| {
-                let size_cmp = bucket_a.len().cmp(&bucket_b.len());
+            .max_by(|(pattern_a, count_a), (pattern_b, count_b)| {
+                let size_cmp = count_a.cmp(count_b);
                 if size_cmp == Ordering::Equal {
                     pattern_a.cmp(pattern_b)
                 } else {
@@ -90,7 +92,15 @@ fn main() {
             })
             .unwrap();
 
-        possible_words = remaining_words;
+        let mut left = 0;
+        for i in 0..active_len {
+            if calculate_pattern(&guess, words_pool[i]) == best_pattern {
+                words_pool.swap(left, i);
+                left += 1;
+            }
+        }
+
+        active_len = left;
         print_pattern(best_pattern);
 
         if best_pattern.scores == [Hint::Green; 5] {
@@ -104,15 +114,15 @@ fn main() {
 }
 
 fn calculate_pattern(guess: &str, secret: &str) -> Pattern {
-    let guess_chars: Vec<char> = guess.chars().collect();
-    let secret_chars: Vec<char> = secret.chars().collect();
+    let guess_bytes: [u8; 5] = guess.as_bytes().try_into().unwrap_or([0; 5]);
+    let secret_bytes: [u8; 5] = secret.as_bytes().try_into().unwrap_or([0; 5]);
 
     let mut result = [Hint::Gray; 5];
     let mut secret_used = [false; 5];
     let mut guess_used = [false; 5];
 
     for i in 0..5 {
-        if guess_chars[i] == secret_chars[i] {
+        if guess_bytes[i] == secret_bytes[i] {
             result[i] = Hint::Green;
             guess_used[i] = true;
             secret_used[i] = true;
@@ -124,7 +134,7 @@ fn calculate_pattern(guess: &str, secret: &str) -> Pattern {
             continue;
         }
         for j in 0..5 {
-            if !secret_used[j] && guess_chars[i] == secret_chars[j] {
+            if !secret_used[j] && guess_bytes[i] == secret_bytes[j] {
                 result[i] = Hint::Yellow;
                 secret_used[j] = true;
                 break;
