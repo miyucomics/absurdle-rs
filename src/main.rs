@@ -1,3 +1,5 @@
+#![warn(clippy::pedantic)]
+
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
@@ -54,8 +56,12 @@ impl PartialOrd for Pattern {
 }
 
 fn main() {
-    let original: HashSet<&str> = include_str!("words.txt").lines().collect();
-    let mut words_pool: Vec<&str> = original.iter().copied().collect(); // the only heap allocation
+    let original: HashSet<[u8; 5]> = include_str!("words.txt")
+        .lines()
+        .map(|line| line.to_lowercase().as_bytes().try_into().unwrap())
+        .collect();
+
+    let mut words_pool: Vec<[u8; 5]> = original.iter().copied().collect();
     let mut active_len = words_pool.len();
 
     let mut turn: u8 = 1;
@@ -67,16 +73,21 @@ fn main() {
 
         let mut guess = String::new();
         io::stdin().read_line(&mut guess).unwrap();
-        let guess = guess.trim().to_lowercase();
+        let guess: [u8; 5] = if let Ok(bytes) = guess.trim().to_lowercase().as_bytes().try_into() {
+            bytes
+        } else {
+            println!("Enter only five ASCII characters.");
+            continue;
+        };
 
-        if !&original.contains(guess.as_str()) {
+        if !&original.contains(&guess) {
             println!("Guess a word that is in the word list!");
             continue;
         }
 
         let mut pattern_counts: HashMap<Pattern, usize> = HashMap::new();
         for secret in remaining_words {
-            let pattern = calculate_pattern(&guess, secret);
+            let pattern = calculate_pattern(guess, *secret);
             *pattern_counts.entry(pattern).or_default() += 1;
         }
 
@@ -94,7 +105,7 @@ fn main() {
 
         let mut left = 0;
         for i in 0..active_len {
-            if calculate_pattern(&guess, words_pool[i]) == best_pattern {
+            if calculate_pattern(guess, words_pool[i]) == best_pattern {
                 words_pool.swap(left, i);
                 left += 1;
             }
@@ -113,16 +124,13 @@ fn main() {
     }
 }
 
-fn calculate_pattern(guess: &str, secret: &str) -> Pattern {
-    let guess_bytes: [u8; 5] = guess.as_bytes().try_into().unwrap_or([0; 5]);
-    let secret_bytes: [u8; 5] = secret.as_bytes().try_into().unwrap_or([0; 5]);
-
+fn calculate_pattern(guess: [u8; 5], secret: [u8; 5]) -> Pattern {
     let mut result = [Hint::Gray; 5];
     let mut secret_used = [false; 5];
     let mut guess_used = [false; 5];
 
     for i in 0..5 {
-        if guess_bytes[i] == secret_bytes[i] {
+        if guess[i] == secret[i] {
             result[i] = Hint::Green;
             guess_used[i] = true;
             secret_used[i] = true;
@@ -134,7 +142,7 @@ fn calculate_pattern(guess: &str, secret: &str) -> Pattern {
             continue;
         }
         for j in 0..5 {
-            if !secret_used[j] && guess_bytes[i] == secret_bytes[j] {
+            if !secret_used[j] && guess[i] == secret[j] {
                 result[i] = Hint::Yellow;
                 secret_used[j] = true;
                 break;
