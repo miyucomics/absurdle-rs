@@ -2,7 +2,6 @@
 
 use std::{
     cmp::Ordering,
-    collections::{HashMap, HashSet},
     io::{self, Write},
 };
 
@@ -18,56 +17,82 @@ struct Pattern {
     scores: [Hint; 5],
 }
 
-impl Ord for Pattern {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let self_greens = self.scores.iter().filter(|&&r| r == Hint::Green).count();
-        let other_greens = other.scores.iter().filter(|&&r| r == Hint::Green).count();
-        if self_greens != other_greens {
-            return other_greens.cmp(&self_greens);
+impl Pattern {
+    const fn to_int(self) -> usize {
+        let mut idx = 0;
+        let mut i = 0;
+        while i < 5 {
+            idx *= 3;
+            idx += match self.scores[i] {
+                Hint::Gray => 0,
+                Hint::Yellow => 1,
+                Hint::Green => 2,
+            };
+            i += 1;
         }
+        idx
+    }
 
-        let self_yellows = self.scores.iter().filter(|&&r| r == Hint::Yellow).count();
-        let other_yellows = other.scores.iter().filter(|&&r| r == Hint::Yellow).count();
-        if self_yellows != other_yellows {
-            return other_yellows.cmp(&self_yellows);
-        }
-
-        for i in 0..5 {
-            let self_is_clue = self.scores[i] != Hint::Gray;
-            let other_is_clue = other.scores[i] != Hint::Gray;
-
-            if self_is_clue != other_is_clue {
-                if self_is_clue {
-                    return Ordering::Less;
-                }
-
-                return Ordering::Greater;
+    const fn from_int(mut idx: usize) -> Self {
+        let mut scores = [Hint::Gray; 5];
+        let mut i = 4;
+        loop {
+            scores[i] = match idx % 3 {
+                0 => Hint::Gray,
+                1 => Hint::Yellow,
+                _ => Hint::Green,
+            };
+            idx /= 3;
+            if i == 0 {
+                break;
             }
+            i -= 1;
         }
-
-        Ordering::Equal
+        Pattern { scores }
     }
 }
 
-impl PartialOrd for Pattern {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
+fn compare_patterns(a: Pattern, b: Pattern) -> Ordering {
+    let a_greens = a.scores.iter().filter(|&&r| r == Hint::Green).count();
+    let b_greens = b.scores.iter().filter(|&&r| r == Hint::Green).count();
+    if a_greens != b_greens {
+        return b_greens.cmp(&a_greens);
     }
+
+    let a_yellows = a.scores.iter().filter(|&&r| r == Hint::Yellow).count();
+    let b_yellows = b.scores.iter().filter(|&&r| r == Hint::Yellow).count();
+    if a_yellows != b_yellows {
+        return b_yellows.cmp(&a_yellows);
+    }
+
+    for i in 0..5 {
+        let a_clue = a.scores[i] != Hint::Gray;
+        let b_clue = b.scores[i] != Hint::Gray;
+        if a_clue != b_clue {
+            return if a_clue {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+    }
+
+    Ordering::Equal
 }
 
 fn main() {
-    let original: HashSet<[u8; 5]> = include_str!("words.txt")
+    let mut original: Vec<[u8; 5]> = include_str!("words.txt")
         .lines()
         .map(|line| line.to_lowercase().as_bytes().try_into().unwrap())
         .collect();
+    original.sort_unstable();
 
-    let mut words_pool: Vec<[u8; 5]> = original.iter().copied().collect();
+    // The second and final heap allocation
+    let mut words_pool: Vec<[u8; 5]> = original.clone();
     let mut active_len = words_pool.len();
 
     let mut turn: u8 = 1;
     loop {
-        let remaining_words = &words_pool[0..active_len];
-
         print!("\n[Turn {turn}] Enter a 5-letter guess: ");
         io::stdout().flush().unwrap();
 
@@ -80,28 +105,42 @@ fn main() {
             continue;
         };
 
-        if !&original.contains(&guess) {
+        if original.binary_search(&guess).is_err() {
             println!("Guess a word that is in the word list!");
             continue;
         }
 
-        let mut pattern_counts: HashMap<Pattern, usize> = HashMap::new();
-        for secret in remaining_words {
-            let pattern = calculate_pattern(guess, *secret);
-            *pattern_counts.entry(pattern).or_default() += 1;
+        let mut pattern_counts = [0_usize; 243];
+        for &secret in words_pool.iter().take(active_len) {
+            let pattern = calculate_pattern(guess, secret);
+            pattern_counts[pattern.to_int()] += 1;
         }
 
-        let (best_pattern, _) = pattern_counts
-            .into_iter()
-            .max_by(|(pattern_a, count_a), (pattern_b, count_b)| {
-                let size_cmp = count_a.cmp(count_b);
-                if size_cmp == Ordering::Equal {
-                    pattern_a.cmp(pattern_b)
-                } else {
-                    size_cmp
+        let mut best_idx = 0;
+        let mut max_count = 0;
+
+        for (idx, &count) in pattern_counts.iter().enumerate() {
+            if count == 0 {
+                continue;
+            }
+
+            match count.cmp(&max_count) {
+                Ordering::Greater => {
+                    max_count = count;
+                    best_idx = idx;
                 }
-            })
-            .unwrap();
+                Ordering::Equal => {
+                    let pat_a = Pattern::from_int(idx);
+                    let pat_b = Pattern::from_int(best_idx);
+                    if compare_patterns(pat_a, pat_b) == Ordering::Greater {
+                        best_idx = idx;
+                    }
+                }
+                Ordering::Less => {}
+            }
+        }
+
+        let best_pattern = Pattern::from_int(best_idx);
 
         let mut left = 0;
         for i in 0..active_len {
